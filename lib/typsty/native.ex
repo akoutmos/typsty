@@ -19,7 +19,7 @@ defmodule Typsty.Native do
   use RustlerPrecompiled,
     otp_app: :typsty,
     crate: "typsty_nif",
-    base_url: "https://github.com/akoutmos/typsty/releases/download/#{version}",
+    base_url: "https://github.com/akoutmos/typsty/releases/download/v#{version}",
     force_build: force_build?,
     version: version,
     nif_versions: ["2.15"],
