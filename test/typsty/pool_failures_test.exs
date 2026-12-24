@@ -77,14 +77,28 @@ defmodule Typsty.PoolFailuresTest do
     end
 
     test "gets only the environment variables that finding fonts needs", %{tmp_dir: dir} do
-      System.put_env("TYPSTY_TEST_SECRET", "hunter2")
-      on_exit(fn -> System.delete_env("TYPSTY_TEST_SECRET") end)
+      key = "TYPSTY_TEST_SECRET_#{System.unique_integer([:positive])}"
+      System.put_env(key, "private")
+      on_exit(fn -> System.delete_env(key) end)
 
-      env = Path.join(dir, "env")
-      start_pool(FakeWorker.write!(dir, warm_up: ~s(env > "#{env}"; read_request; started; answer)))
+      check = Path.join(dir, "check")
+      warm_up = Path.join(dir, "warm_up")
 
-      refute File.read!(env) =~ "TYPSTY_TEST_SECRET"
-      assert File.read!(env) =~ ~r/^PATH=/m
+      worker =
+        FakeWorker.write!(dir,
+          check: ~s(env > "#{check}"; echo "typsty_worker 1"; exit 0),
+          warm_up: ~s(env > "#{warm_up}"; read_request; started; answer)
+        )
+
+      start_pool(worker)
+
+      for file <- [check, warm_up] do
+        env = File.read!(file)
+        refute env =~ key
+        assert env =~ ~r/^PATH=/m
+      end
+
+      assert System.get_env(key) == "private"
     end
 
     test "doesn't exist fails the pool's start", %{tmp_dir: dir} do
@@ -214,11 +228,16 @@ defmodule Typsty.PoolFailuresTest do
       end
     end
 
-    test "whose worker exits after its timeout fails as busy, rather than waiting for another worker", %{tmp_dir: dir} do
+    test "whose worker never acknowledges before the deadline times out", %{tmp_dir: dir} do
       pool = start_pool(FakeWorker.write!(dir, then: "read_request; sleep 0.3; exit 7"))
 
-      assert {:error, %RenderError{reason: :busy, diagnostics: [%{message: message}]}} = render(pool, timeout: 100)
-      assert message =~ "rendering didn't start within the timeout (100 ms)"
+      assert {:error, %RenderError{reason: :timeout}} = render(pool, timeout: 100)
+    end
+
+    test "rejects a successful worker reply after the deadline", %{tmp_dir: dir} do
+      pool = start_pool(FakeWorker.write!(dir, then: "read_request; started; sleep 0.4; answer"))
+
+      assert {:error, %RenderError{reason: :timeout}} = render(pool, timeout: 100)
     end
 
     test "waiting for its worker to take it fails when the pool stops", %{tmp_dir: dir} do
@@ -317,8 +336,7 @@ defmodule Typsty.PoolFailuresTest do
       {elapsed, result} = :timer.tc(fn -> render(pool, timeout: 1_000) end, :millisecond)
       assert {:error, %RenderError{reason: :timeout}} = result
 
-      # The worker gets a grace period to stop the render itself, and is then stopped
-      assert elapsed >= 2_000
+      assert elapsed in 950..1_900
       assert Helpers.wait_until(fn -> not running?(worker) end)
     end
 

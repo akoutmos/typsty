@@ -22,7 +22,9 @@ defmodule Typsty.Telemetry do
   - `:module` - the document module, or `nil` for a template rendered with `Typsty.to_pdf/3`
     and the like.
   - `:format` - `:pdf`, `:png` or `:svg`.
-  - `:template` - the `Typsty.Template` that was rendered, with its assigns.
+  - `:template` - the `Typsty.Template` with `:assigns` cleared to `%{}` on every event.
+    The source and location are preserved. Source text, diagnostics and exception
+    details can still contain sensitive data. Choose the fields you log explicitly.
   - `:result` - `:ok`, or `:error` when the document couldn't be rendered.
   - `:reason` - for `:stop` events with an `:error` result, why: the `:reason` of the
     `Typsty.RenderError`. For `:exception` events, the exception.

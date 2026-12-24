@@ -25,22 +25,39 @@ defmodule Typsty.TelemetryTest do
     assert_received {[:typsty, :render, :start], %{system_time: _},
                      %{module: Greeting, format: :pdf, template: template}}
 
-    assert template.assigns.name == "World"
+    assert template.assigns == %{}
+    assert is_binary(template.source)
 
-    assert_received {[:typsty, :render, :stop], %{duration: _}, %{module: Greeting, result: :ok, diagnostics: []}}
+    assert_received {[:typsty, :render, :stop], %{duration: _},
+                     %{module: Greeting, template: ^template, result: :ok, diagnostics: []}}
+  end
+
+  test "keeps both stored and additional assigns out of the span while rendering with both" do
+    source = "#assert(assigns.a + assigns.b == 3)"
+    template = %Typsty.Template{source: source, assigns: %{a: 1}}
+
+    assert {:ok, _} = Typsty.to_svg(template, %{b: 2})
+
+    for event <- [:start, :stop] do
+      assert_received {[:typsty, :render, ^event], _, %{template: reported}}
+      assert reported == %{template | assigns: %{}}
+    end
   end
 
   test "reports Typst errors in the stop event" do
-    assert {:error, _error} = Typsty.to_svg("#nobody")
+    assert {:error, _error} = Typsty.to_svg("#nobody", %{private: "secret"})
 
     assert_received {[:typsty, :render, :stop], _measurements,
                      %{
                        module: nil,
                        format: :svg,
+                       template: template,
                        result: :error,
                        reason: :typst,
                        diagnostics: [%{message: "unknown variable: nobody"}]
                      }}
+
+    assert template.assigns == %{}
   end
 
   test "reports Typst's warnings in the stop event" do
@@ -53,6 +70,7 @@ Hello|)
 
   test "emits an exception event when rendering raises" do
     assert_raise ArgumentError, fn -> Typsty.to_png("x", %{logo: <<0xFF>>}) end
-    assert_received {[:typsty, :render, :exception], _measurements, %{format: :png, kind: :error}}
+    assert_received {[:typsty, :render, :exception], _, %{format: :png, kind: :error, template: template}}
+    assert template.assigns == %{}
   end
 end

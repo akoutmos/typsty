@@ -242,9 +242,8 @@ defmodule Typsty.PoolTest do
       assert {:error, %RenderError{reason: :timeout, diagnostics: [%{message: message}]}} = result
       assert message == "rendering didn't finish within the timeout (1000 ms), and its worker was stopped"
 
-      # The worker stops itself at the timeout, or is ended a second after it, long before
-      # the render would have finished
-      assert micros < 3_000_000
+      # The caller closes the port at the same deadline as the worker.
+      assert micros < 1_900_000
 
       assert {:ok, _pdf} = Typsty.to_pdf("the pool still works", %{}, pool: pool)
     end
