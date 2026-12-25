@@ -265,17 +265,8 @@ defmodule Typsty.Pool do
 
   @doc false
   # Renders in a worker. Takes the arguments of Typsty.Native.start_render/5 (the pool
-  # aside), and returns what the NIF returns or sends, or {:error, reason, message}.
-  @spec __render__(pid(), String.t(), map(), [{String.t(), binary()}], map()) ::
-          {:ok, binary() | [binary()], [Diagnostic.t()]}
-          | {:error, :typst, [Diagnostic.t()]}
-          | {:error, atom(), String.t()}
-  def __render__(pool, template, assigns, files, options) do
-    deadline = options.timeout && System.monotonic_time(:millisecond) + options.timeout
-    __render__(pool, template, assigns, files, options, deadline)
-  end
-
-  @doc false
+  # aside) and the render's deadline (in monotonic milliseconds, or nil), and returns what
+  # the NIF returns or sends, or {:error, reason, message}.
   @spec __render__(pid(), String.t(), map(), [{String.t(), binary()}], map(), integer() | nil) ::
           {:ok, binary() | [binary()], [Diagnostic.t()]}
           | {:error, :typst, [Diagnostic.t()]}

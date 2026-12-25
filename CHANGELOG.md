@@ -26,15 +26,20 @@ and this project adheres to
   render. Synchronous preparation still runs to completion, but its time
   counts against the timeout.
 - `Typsty.Pool` no longer waits an additional second after a render's timeout
-  before stopping its worker. Successful responses that arrive after the
-  deadline are discarded.
+  before stopping its worker.
+- A render that finishes after its deadline returns a `:timeout` error, both in
+  the NIF and in a `Typsty.Pool`, and its output is discarded.
+- The README's images show on Hex.pm, and the documentation's source links point
+  to the release's tag.
 
 ### Security
 
-- Render telemetry events now clear the template's assigns, preventing
-  sensitive data, including struct fields excluded by `Typsty.Encoder`, from
-  reaching telemetry handlers. The template's source and location are
-  preserved.
+- Render telemetry events now clear the template's assigns, so handlers no
+  longer get them in `metadata.template`, including struct fields excluded by
+  `Typsty.Encoder`. The template's source and location are preserved. Other
+  metadata can still contain sensitive data: the template's source, the
+  diagnostics, and the `:reason` and `:stacktrace` of `:exception` events, which
+  can include assigns (such as a struct whose encoder raised).
 - `Typsty.Pool` now applies the same environment variable allowlist when
   checking its worker executable at startup as it does when starting
   rendering workers, preventing application secrets from being inherited

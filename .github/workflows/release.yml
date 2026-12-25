@@ -1,7 +1,7 @@
 name: Build precompiled NIFs
 
 # Builds the NIF and the worker for Typsty.Pool for every target when a version is tagged
-# (such as 0.1.0), and attaches them to the tag's GitHub release, where RustlerPrecompiled
+# (such as v0.1.0), and attaches them to the tag's GitHub release, where RustlerPrecompiled
 # downloads them from. Each target's tarball has both, so that RustlerPrecompiled, which
 # extracts the whole tarball, puts the worker next to the NIF. See RELEASING.md for the
 # whole release process.

@@ -234,7 +234,7 @@ defmodule Typsty.PoolFailuresTest do
       assert {:error, %RenderError{reason: :timeout}} = render(pool, timeout: 100)
     end
 
-    test "rejects a successful worker reply after the deadline", %{tmp_dir: dir} do
+    test "whose worker would only answer after the deadline times out", %{tmp_dir: dir} do
       pool = start_pool(FakeWorker.write!(dir, then: "read_request; started; sleep 0.4; answer"))
 
       assert {:error, %RenderError{reason: :timeout}} = render(pool, timeout: 100)
