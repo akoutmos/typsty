@@ -647,7 +647,7 @@ defmodule Typsty do
   See [Options](#module-options) for the options.
   """
   @spec to_pdf(template(), assigns(), [option()]) :: {:ok, binary()} | {:error, RenderError.t()}
-  def to_pdf(template, assigns \\ %{}, opts \\ []), do: template |> template(assigns) |> render(:pdf, opts, nil)
+  def to_pdf(template, assigns \\ %{}, opts \\ []), do: render_source(template, assigns, :pdf, opts)
 
   @doc "Like `to_pdf/3`, but raises `Typsty.RenderError` if rendering fails."
   @spec to_pdf!(template(), assigns(), [option()]) :: binary()
@@ -658,7 +658,7 @@ defmodule Typsty do
   `:ppi` option sets the resolution.
   """
   @spec to_png(template(), assigns(), [option()]) :: {:ok, [binary()]} | {:error, RenderError.t()}
-  def to_png(template, assigns \\ %{}, opts \\ []), do: template |> template(assigns) |> render(:png, opts, nil)
+  def to_png(template, assigns \\ %{}, opts \\ []), do: render_source(template, assigns, :png, opts)
 
   @doc "Like `to_png/3`, but raises `Typsty.RenderError` if rendering fails."
   @spec to_png!(template(), assigns(), [option()]) :: [binary()]
@@ -666,7 +666,7 @@ defmodule Typsty do
 
   @doc "Renders each page of a template as an SVG. Takes the same arguments as `to_pdf/3`."
   @spec to_svg(template(), assigns(), [option()]) :: {:ok, [binary()]} | {:error, RenderError.t()}
-  def to_svg(template, assigns \\ %{}, opts \\ []), do: template |> template(assigns) |> render(:svg, opts, nil)
+  def to_svg(template, assigns \\ %{}, opts \\ []), do: render_source(template, assigns, :svg, opts)
 
   @doc "Like `to_svg/3`, but raises `Typsty.RenderError` if rendering fails."
   @spec to_svg!(template(), assigns(), [option()]) :: [binary()]
@@ -743,9 +743,11 @@ defmodule Typsty do
   @spec __render__(module(), :pdf | :png | :svg, assigns(), [option()]) ::
           {:ok, binary() | [binary()]} | {:error, RenderError.t()}
   def __render__(module, format, assigns, opts) do
+    started_at = System.monotonic_time(:millisecond)
+
     case module.render(assigns!(assigns)) do
       %Template{} = template ->
-        render(template, format, opts, module)
+        render(template, format, opts, module, started_at)
 
       other ->
         raise ArgumentError, "#{inspect(module)}.render/1 must return a ~TYPST template, got: #{inspect(other)}"
@@ -804,23 +806,22 @@ defmodule Typsty do
 
   defp assigns!(assigns), do: raise(ArgumentError, "the assigns must be a map, got: #{inspect(assigns)}")
 
-  defp render(%Template{} = template, format, opts, module) do
-    metadata = %{module: module, format: format, template: template}
+  defp render_source(source, assigns, format, opts) do
+    started_at = System.monotonic_time(:millisecond)
+    render(template(source, assigns), format, opts, nil, started_at)
+  end
+
+  defp render(%Template{} = template, format, opts, module, started_at) do
+    # The span starts before encoding, so the original assigns may include private struct fields.
+    metadata = %{module: module, format: format, template: %{template | assigns: %{}}}
 
     :telemetry.span([:typsty, :render], metadata, fn ->
       opts = Options.render!(opts)
-      assigns = Value.assigns(template.assigns)
-      pool = pool!(opts[:pool])
+      deadline = if opts[:timeout] != :infinity, do: started_at + opts[:timeout]
       native_opts = __native_options__(opts, format)
+      {result, locations} = render_template(template, module, opts, native_opts, deadline)
 
-      # The components are files in components/, with their own files, and their sources are
-      # the templates their errors point into
-      {sources, component_files} = Typsty.Component.__files__(document_components(module) ++ opts[:components])
-      files = Enum.map(sources, fn {path, source} -> {path, source.source} end) ++ component_files
-      files = files ++ Keyword.get(opts, :files, [])
-      locations = Map.new(sources, fn {path, source} -> {"/" <> path, source} end)
-
-      case render_with(pool, template.source, assigns, files, native_opts) do
+      case result do
         {:ok, output, warnings} ->
           warnings = Enum.map(warnings, &Diagnostic.locate(&1, template, locations))
           log_warnings(warnings, opts[:log_warnings])
@@ -957,31 +958,71 @@ defmodule Typsty do
 
   defp describe_path(path), do: if(File.dir?(path), do: path, else: "#{path} (which doesn't exist)")
 
-  defp render_with(nil, source, assigns, files, native_opts) do
+  # Charge synchronous work to the same deadline as queueing and rendering. Check
+  # between stages so a slow callback or encoder cannot start another expensive step.
+  defp render_template(template, module, opts, native_opts, deadline) do
+    timeout = native_opts.timeout
+
+    with :ok <- check_deadline(deadline, timeout),
+         assigns = Value.assigns(template.assigns),
+         :ok <- check_deadline(deadline, timeout) do
+      pool = pool!(opts[:pool])
+      {sources, component_files} = Typsty.Component.__files__(document_components(module) ++ opts[:components])
+      files = Enum.map(sources, fn {path, source} -> {path, source.source} end) ++ component_files
+      files = files ++ Keyword.get(opts, :files, [])
+      locations = Map.new(sources, fn {path, source} -> {"/" <> path, source} end)
+
+      # Even a zero-length receive can take an already queued reply. Check again
+      # after the NIF returns or the pool has decoded the response.
+      result =
+        with :ok <- check_deadline(deadline, timeout),
+             {:ok, _, _} = reply <- render_with(pool, template.source, assigns, files, native_opts, deadline),
+             :ok <- check_deadline(deadline, timeout) do
+          reply
+        end
+
+      {result, locations}
+    else
+      error -> {error, %{}}
+    end
+  end
+
+  defp check_deadline(deadline, timeout) do
+    if remaining(deadline) == 0 do
+      {:error, :timeout, "rendering didn't finish within the timeout (#{timeout} ms)"}
+    else
+      :ok
+    end
+  end
+
+  defp remaining(nil), do: :infinity
+  defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  defp render_with(nil, source, assigns, files, native_opts, deadline) do
     reference = make_ref()
 
     case Native.start_render(reference, source, assigns, files, native_opts) do
-      {:ok, job} -> await(reference, job, native_opts.timeout, native_opts.max_running)
+      {:ok, job} -> await(reference, job, native_opts.timeout, native_opts.max_running, deadline)
       {:error, _reason, _message} = error -> error
     end
   end
 
-  defp render_with({:not_running, pool}, _source, _assigns, _files, _native_opts) do
+  defp render_with({:not_running, pool}, _source, _assigns, _files, _native_opts, _deadline) do
     {:error, :crashed,
      "the pool #{inspect(pool)} isn't running (a Typsty.Pool in a supervision tree may be restarting)"}
   end
 
-  defp render_with(pool, source, assigns, files, native_opts) do
-    Typsty.Pool.__render__(pool, source, assigns, files, native_opts)
+  defp render_with(pool, source, assigns, files, native_opts, deadline) do
+    Typsty.Pool.__render__(pool, source, assigns, files, native_opts, deadline)
   end
 
   # The render's thread sends its result. Holding on to the job until then keeps the render
   # going: once the job is garbage collected (when this process exits, say), it's cancelled.
-  defp await(reference, job, timeout, max_running) do
+  defp await(reference, job, timeout, max_running, deadline) do
     receive do
       {^reference, result} -> result
     after
-      timeout || :infinity ->
+      remaining(deadline) ->
         case Native.cancel_render(job) do
           :queued ->
             {:error, :busy,

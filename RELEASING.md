@@ -38,11 +38,11 @@ this order:
    `master`, and wait for its CI run to pass. Until the release's builds are
    published, a dependency on `master` can't download them; that's fine for the
    few minutes the release takes.
-2. Tag the merge commit with the version and push the tag:
+2. Tag the merge commit with a `v` and the version, and push the tag:
 
    ```shell
-   git tag 0.1.0
-   git push origin 0.1.0
+   git tag v0.1.0
+   git push origin v0.1.0
    ```
 
    The workflow builds the NIF and the worker for every target and attaches the

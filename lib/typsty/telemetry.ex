@@ -18,11 +18,14 @@ defmodule Typsty.Telemetry do
 
   - `:duration` - how long rendering took, in native time units (convert it with
     `System.convert_time_unit/3`). It covers rendering the template, not a document
-    module's `render/1`, which runs first.
+    module's `render/1`, which runs first. The `:timeout` option does cover `render/1`, so a
+    render that times out there has a `:duration` of about zero.
   - `:module` - the document module, or `nil` for a template rendered with `Typsty.to_pdf/3`
     and the like.
   - `:format` - `:pdf`, `:png` or `:svg`.
-  - `:template` - the `Typsty.Template` that was rendered, with its assigns.
+  - `:template` - the `Typsty.Template` with `:assigns` cleared to `%{}` on every event.
+    The source and location are preserved. Source text, diagnostics and exception
+    details can still contain sensitive data. Choose the fields you log explicitly.
   - `:result` - `:ok`, or `:error` when the document couldn't be rendered.
   - `:reason` - for `:stop` events with an `:error` result, why: the `:reason` of the
     `Typsty.RenderError`. For `:exception` events, the exception.

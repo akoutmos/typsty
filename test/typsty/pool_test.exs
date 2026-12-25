@@ -31,8 +31,10 @@ defmodule Typsty.PoolTest do
     end
   end
 
-  defp pooled(pool, source, assigns, files, options),
-    do: Pool.__render__(GenServer.whereis(pool), source, assigns, files, options)
+  defp pooled(pool, source, assigns, files, options) do
+    deadline = System.monotonic_time(:millisecond) + options.timeout
+    Pool.__render__(GenServer.whereis(pool), source, assigns, files, options, deadline)
+  end
 
   defp options(format, overrides \\ %{}) do
     Map.merge(
@@ -242,9 +244,8 @@ defmodule Typsty.PoolTest do
       assert {:error, %RenderError{reason: :timeout, diagnostics: [%{message: message}]}} = result
       assert message == "rendering didn't finish within the timeout (1000 ms), and its worker was stopped"
 
-      # The worker stops itself at the timeout, or is ended a second after it, long before
-      # the render would have finished
-      assert micros < 3_000_000
+      # The caller closes the port at the same deadline as the worker.
+      assert micros < 1_900_000
 
       assert {:ok, _pdf} = Typsty.to_pdf("the pool still works", %{}, pool: pool)
     end
@@ -344,6 +345,20 @@ defmodule Typsty.PoolTest do
 
     test "the longest timeout is accepted", %{pool: pool} do
       assert {:ok, _pdf} = Typsty.to_pdf("x", %{}, pool: pool, timeout: 4_294_967_295)
+    end
+
+    @tag pool_opts: [size: 1]
+    test "a request whose serialization outlasts the timeout never reaches the worker", %{pool: pool} do
+      # Quick to build, since its rows are all the same one, but not to serialize, which
+      # writes each of them out
+      assigns = %{"rows" => List.duplicate(List.duplicate([], 1_000), 100_000)}
+      [%{port: port}] = idle_workers(pool)
+
+      assert {:error, :timeout, message} = pooled(pool, "x", assigns, [], options(:pdf, %{timeout: 100}))
+      assert message == "encoding the request exceeded the timeout (100 ms)"
+
+      # The worker goes back to the pool, rather than being stopped and replaced
+      assert [%{port: ^port}] = idle_workers(pool)
     end
 
     @tag pool_opts: [memory_limit: 100_000_000]

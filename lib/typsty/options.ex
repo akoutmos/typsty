@@ -118,13 +118,16 @@ defmodule Typsty.Options do
       type_spec: quote(do: timeout()),
       default: 60_000,
       doc: """
-      How long to wait for the render, in milliseconds (at most `4_294_967_295`), or
-      `:infinity`, including the time spent waiting for a free slot (see
-      `:max_concurrent_renders`). A render that times out returns an error and is cancelled:
-      it stops the next time Typst lays out content, loads a file or a font, or exports a PNG
-      or SVG page, which for most documents is within milliseconds. A template doing pure
-      computation (a long loop of arithmetic) keeps running until it gets to one of those.
-      In a `Typsty.Pool`, a render that times out is stopped right away.
+      The render budget in milliseconds (at most `4_294_967_295`), or `:infinity`. It
+      starts at the public call and includes the module's `render/1`, input preparation,
+      queueing, worker communication and rendering. Waiting too long for a free slot
+      returns `:busy`. Other timeouts return `:timeout`.
+
+      Synchronous work such as a callback or copying input can delay the return. Its
+      time still counts against the budget. The pool closes a timed-out worker's port.
+      Inside the VM, cancellation takes effect when Typst next lays out content, loads
+      a file or font, or exports a PNG or SVG page. Pure computation can keep running
+      until then.
       """
     ],
     pool: [

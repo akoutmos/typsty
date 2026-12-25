@@ -50,10 +50,10 @@ defmodule Typsty.MixProject do
     [
       name: "typsty",
       # The NIF and the worker are downloaded precompiled, and built from the native/ workspace
-      # when TYPSTY_BUILD is set. The README's images are only needed by the docs, which get
-      # them through :assets.
+      # when TYPSTY_BUILD is set. Hex.pm shows the README with the images from the package (the
+      # docs get theirs through :assets).
       files:
-        ~w(lib native/Cargo.toml native/Cargo.lock native/.cargo) ++
+        ~w(lib images native/Cargo.toml native/Cargo.lock native/.cargo) ++
           for(
             crate <- ~w(typsty_core typsty_nif typsty_worker),
             path <- ~w(Cargo.toml src),
@@ -74,11 +74,12 @@ defmodule Typsty.MixProject do
   defp docs do
     [
       main: "readme",
-      # Releases are tagged with their version, such as 0.1.0
-      source_ref: project_version(),
+      # Releases are tagged with a v and their version, such as v0.1.0
+      source_ref: "v#{project_version()}",
       # The README references its images as images/...
       assets: %{"images" => "images"},
-      extras: ["README.md", "CHANGELOG.md"],
+      # The README starts with a banner rather than a heading, which ExDoc would get its title from
+      extras: [{"README.md", title: "Typsty"}, "CHANGELOG.md"],
       groups_for_modules: [
         Documents: [Typsty, Typsty.Component, Typsty.Template, Typsty.Pool],
         Data: [Typsty.Encoder],

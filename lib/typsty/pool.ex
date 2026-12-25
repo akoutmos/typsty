@@ -41,8 +41,8 @@ defmodule Typsty.Pool do
   past its timeout fails with `:timeout`, and one that waits past it for a free worker with
   `:busy` (see `Typsty.RenderError`). A render that goes over the memory limit fails with
   `:memory_limit`, and one whose worker crashes, or whose pool stops, before or during the
-  render with `:crashed`. A render can take up to a second longer than its timeout, while
-  its worker is stopped.
+  render with `:crashed`. The caller closes the port at the deadline even if the worker
+  is still reading or preparing the request.
 
   A pool serves the processes on its own node. A render's template, assigns and files
   (with its components and their files) may be at most 4 GiB together.
@@ -106,12 +106,6 @@ defmodule Typsty.Pool do
 
   # The version of the protocol between the pool and the worker, which `--check` prints
   @protocol_version 1
-
-  # How long to wait for a worker to end itself after a render's timeout, before ending it
-  @grace_period 1_000
-
-  # The longest a receive can wait
-  @max_wait 4_294_967_295
 
   # The most a request can be: a frame's length is 4 bytes
   @max_frame_size 4_294_967_295
@@ -216,7 +210,8 @@ defmodule Typsty.Pool do
   defp check_worker!(executable, args, memory_limit) do
     result =
       try do
-        System.cmd(executable, ["--check" | args], stderr_to_stdout: true)
+        env = for name <- excluded_env_names(), do: {name, nil}
+        System.cmd(executable, ["--check" | args], stderr_to_stdout: true, env: env)
       rescue
         error in ErlangError ->
           reraise RuntimeError,
@@ -270,13 +265,13 @@ defmodule Typsty.Pool do
 
   @doc false
   # Renders in a worker. Takes the arguments of Typsty.Native.start_render/5 (the pool
-  # aside), and returns what the NIF returns or sends, or {:error, reason, message}.
-  @spec __render__(pid(), String.t(), map(), [{String.t(), binary()}], map()) ::
+  # aside) and the render's deadline (in monotonic milliseconds, or nil), and returns what
+  # the NIF returns or sends, or {:error, reason, message}.
+  @spec __render__(pid(), String.t(), map(), [{String.t(), binary()}], map(), integer() | nil) ::
           {:ok, binary() | [binary()], [Diagnostic.t()]}
           | {:error, :typst, [Diagnostic.t()]}
           | {:error, atom(), String.t()}
-  def __render__(pool, template, assigns, files, options) do
-    deadline = options.timeout && System.monotonic_time(:millisecond) + options.timeout
+  def __render__(pool, template, assigns, files, options, deadline) do
     checkout(pool, {template, assigns, files, options}, deadline, @checkout_attempts)
   end
 
@@ -349,6 +344,10 @@ defmodule Typsty.Pool do
     size = :erlang.iolist_size(request)
 
     cond do
+      # Serializing a large request can consume the rest of the budget.
+      wait(deadline) == 0 ->
+        {:unused, {:error, :timeout, "encoding the request exceeded the timeout (#{timeout} ms)"}}
+
       # A frame's length is 4 bytes
       size > @max_frame_size ->
         {:unused,
@@ -413,10 +412,10 @@ defmodule Typsty.Pool do
     end
   end
 
-  # How long to wait for a worker's answer: until the grace period after the deadline, which
-  # gives the worker the time to stop the render itself
+  # The worker has a relative timer, but only the caller sees the time spent on
+  # encoding, transport and decoding. Enforce the original deadline here.
   defp wait(nil), do: :infinity
-  defp wait(deadline), do: (deadline + @grace_period - System.monotonic_time(:millisecond)) |> max(0) |> min(@max_wait)
+  defp wait(deadline), do: max(remaining(deadline), 0)
 
   # The worker's port is taken over for the render, so that its messages come here. It's
   # monitored rather than linked: a pool that stops while the port is here ends the port,
@@ -656,12 +655,19 @@ defmodule Typsty.Pool do
     %{port: port, memory_limit: memory_limit, renders: 0}
   end
 
+  # System.cmd/3 unsets a binary name with nil. Port.open/2 takes a charlist and false.
+  defp excluded_env_names do
+    windows? = match?({:win32, _}, :os.type())
+
+    for {name, _value} <- System.get_env(),
+        name != "" and not String.contains?(name, "="),
+        key = if(windows?, do: String.upcase(name), else: name),
+        key not in @worker_env,
+        do: name
+  end
+
   defp open_worker(executable, args) do
-    # Variables are unset by name (the names of variables on Windows such as "=C:" can't be)
-    env =
-      for {name, _value} <- System.get_env(),
-          String.upcase(name) not in @worker_env and name != "" and not String.contains?(name, "="),
-          do: {String.to_charlist(name), false}
+    env = for name <- excluded_env_names(), do: {String.to_charlist(name), false}
 
     Port.open(
       {:spawn_executable, executable},

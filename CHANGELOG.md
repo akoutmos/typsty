@@ -8,6 +8,43 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [v0.1.1] - 2026-12-24
+
+### Upgrading from v0.1.0
+
+- Telemetry handlers that read `metadata.template.assigns` will now receive
+  an empty map (`%{}`) on all render events.
+- Applications with tight render timeouts may need to increase them to
+  accommodate input preparation and serialization. The default timeout
+  remains 60 seconds.
+
+### Fixed
+
+- Render timeouts now account for the time spent in a document's `render/1`,
+  encoding assigns, preparing files, waiting for a free slot and communicating
+  with workers. Both the NIF and `Typsty.Pool` use a single deadline for the
+  render. Synchronous preparation still runs to completion, but its time
+  counts against the timeout.
+- `Typsty.Pool` no longer waits an additional second after a render's timeout
+  before stopping its worker.
+- A render that finishes after its deadline returns a `:timeout` error, both in
+  the NIF and in a `Typsty.Pool`, and its output is discarded.
+- The README's images show on Hex.pm, and the documentation's source links point
+  to the release's tag.
+
+### Security
+
+- Render telemetry events now clear the template's assigns, so handlers no
+  longer get them in `metadata.template`, including struct fields excluded by
+  `Typsty.Encoder`. The template's source and location are preserved. Other
+  metadata can still contain sensitive data: the template's source, the
+  diagnostics, and the `:reason` and `:stacktrace` of `:exception` events, which
+  can include assigns (such as a struct whose encoder raised).
+- `Typsty.Pool` now applies the same environment variable allowlist when
+  checking its worker executable at startup as it does when starting
+  rendering workers, preventing application secrets from being inherited
+  by the startup check.
+
 ## [v0.1.0] - 2026-12-03
 
 The first release, with Typst 0.15.1. The NIF and the pool's worker are

@@ -1,7 +1,5 @@
-# Typsty
-
 <p align="center">
-  Render <a href="https://typst.app" target="_blank">Typst</a> documents to PDF, PNG and SVG right from Elixir!
+  <img align="center" width="100%" src="images/typsty_banner.png" alt="Typsty hero banner">
 </p>
 
 <p align="center">
@@ -9,17 +7,17 @@
     <img alt="Hex.pm" src="https://img.shields.io/hexpm/v/typsty?style=for-the-badge">
   </a>
 
-<a href="https://github.com/akoutmos/typsty/actions">
+  <a href="https://github.com/akoutmos/typsty/actions">
     <img alt="GitHub Workflow Status (master)"
-    src="https://img.shields.io/github/actions/workflow/status/akoutmos/typsty/main.yml?label=Build%20Status&style=for-the-badge&branch=master">
+    src="https://img.shields.io/github/actions/workflow/status/akoutmos/typsty/main.yml?label=Build&style=for-the-badge&branch=master">
   </a>
 
-<a href="https://coveralls.io/github/akoutmos/typsty?branch=master">
+  <a href="https://coveralls.io/github/akoutmos/typsty?branch=master">
     <img alt="Coveralls master branch" src="https://img.shields.io/coveralls/github/akoutmos/typsty/master?style=for-the-badge">
   </a>
 
-<a href="https://github.com/sponsors/akoutmos">
-    <img alt="Support the project" src="https://img.shields.io/badge/Support%20the%20project-%E2%9D%A4-lightblue?style=for-the-badge">
+  <a href="https://github.com/sponsors/akoutmos">
+    <img alt="Support Typsty" src="https://img.shields.io/badge/Support%20Typsty-%E2%9D%A4-lightblue?style=for-the-badge">
   </a>
 </p>
 
@@ -53,7 +51,7 @@ by adding `typsty` to your list of dependencies in `mix.exs`. It requires Elixir
 ```elixir
 def deps do
   [
-    {:typsty, "~> 0.1.0"}
+    {:typsty, "~> 0.1.1"}
   ]
 end
 ```
